@@ -28,5 +28,13 @@ class ProductObserver
     private function invalidateProductCache(int $productId): void
     {
         Cache::forget('product:'.$productId);
+
+        if (config('cache.default') === 'redis') {
+            try {
+                Cache::tags(['search:products'])->flush();
+            } catch (\Throwable) {
+                // driver pode não suportar tags (ex.: array em testes)
+            }
+        }
     }
 }

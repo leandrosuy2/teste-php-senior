@@ -1,0 +1,294 @@
+openapi: 3.0.0
+info:
+  title: API de Catálogo de Produtos
+  description: |
+    API REST para gerenciamento de catálogo de produtos.
+    - Persistência em MySQL
+    - Busca com ElasticSearch
+    - Cache com Redis
+  version: 1.0.0
+
+servers:
+  - url: http://localhost:8080
+    description: Ambiente local (Docker)
+  - url: http://localhost:8000
+    description: Ambiente local (php artisan serve)
+
+paths:
+  /api/health:
+    get:
+      summary: Health check
+      description: "Verifica conectividade com MySQL, Redis e ElasticSearch. Retorna status, latência por serviço e detalhes (ex.: nome do banco, cluster do ES)."
+      tags: [Health]
+      responses:
+        '200':
+          description: Todos os serviços estão saudáveis
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: healthy }
+                  timestamp: { type: string, format: date-time, example: "2025-02-14T12:00:00.000000Z" }
+                  app: { type: string, example: Laravel }
+                  environment: { type: string, example: local }
+                  latency_ms: { type: integer, example: 25 }
+                  checks:
+                    type: object
+                    properties:
+                      mysql:
+                        type: object
+                        properties:
+                          status: { type: string, example: up }
+                          latency_ms: { type: integer, example: 2 }
+                          database: { type: string, example: catalog }
+                      redis:
+                        type: object
+                        properties:
+                          status: { type: string, example: up }
+                          latency_ms: { type: integer, example: 1 }
+                      elasticsearch:
+                        type: object
+                        properties:
+                          status: { type: string, example: up }
+                          latency_ms: { type: integer, example: 15 }
+                          cluster_status: { type: string, example: green }
+        '503':
+          description: Um ou mais serviços indisponíveis (checks com status down e message opcional)
+
+  /api/products:
+    get:
+      summary: Listar produtos
+      description: Lista produtos com paginação e filtros opcionais.
+      tags: [Produtos]
+      parameters:
+        - name: per_page
+          in: query
+          schema: { type: integer, default: 15, minimum: 1, maximum: 100 }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: category
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { type: string, enum: [active, inactive] }
+        - name: min_price
+          in: query
+          schema: { type: number }
+        - name: max_price
+          in: query
+          schema: { type: number }
+      responses:
+        '200':
+          description: Lista paginada de produtos
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Product' }
+                  meta:
+                    type: object
+                    properties:
+                      current_page: { type: integer }
+                      last_page: { type: integer }
+                      per_page: { type: integer }
+                      total: { type: integer }
+    post:
+      summary: Criar produto
+      description: Cria um novo produto. SKU deve ser único. Nome mínimo 3 caracteres. Preço maior que zero.
+      tags: [Produtos]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sku, name, price]
+              properties:
+                sku: { type: string, example: SKU-001 }
+                name: { type: string, minLength: 3, example: Notebook Pro }
+                description: { type: string }
+                price: { type: number, minimum: 0.01, example: 3999.90 }
+                category: { type: string, example: Eletrônicos }
+                status: { type: string, enum: [active, inactive], default: active }
+      responses:
+        '201':
+          description: Produto criado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Product' }
+        '422':
+          description: "Dados inválidos (ex.: SKU duplicado, nome curto, preço inválido)"
+
+  /api/products/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      summary: Buscar produto por ID
+      description: Retorna um produto pelo ID. Resposta pode vir do cache (Redis).
+      tags: [Produtos]
+      responses:
+        '200':
+          description: Produto encontrado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Product' }
+        '404':
+          description: Produto não encontrado
+    put:
+      summary: Atualizar produto
+      description: Atualiza um produto existente. Campos opcionais; apenas os enviados são alterados.
+      tags: [Produtos]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sku: { type: string }
+                name: { type: string, minLength: 3 }
+                description: { type: string }
+                price: { type: number, minimum: 0.01 }
+                category: { type: string }
+                status: { type: string, enum: [active, inactive] }
+      responses:
+        '200':
+          description: Produto atualizado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Product' }
+        '404':
+          description: Produto não encontrado
+        '422':
+          description: Dados inválidos
+    delete:
+      summary: Excluir produto (soft delete)
+      description: Remove o produto (soft delete). O cache do produto e da busca é invalidado.
+      tags: [Produtos]
+      responses:
+        '204':
+          description: Produto excluído
+        '404':
+          description: Produto não encontrado
+
+  /api/products/{id}/image:
+    post:
+      summary: Upload de imagem do produto
+      description: Envia uma imagem para o produto. Armazena em disco local ou S3 (conforme config). Salva a URL no campo image_url do produto.
+      tags: [Produtos]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image:
+                  type: string
+                  format: binary
+                  description: "Arquivo de imagem (jpeg, png, jpg, gif, webp; máx. 5MB)"
+      responses:
+        '200':
+          description: Imagem enviada; produto retornado com image_url preenchido
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Product' }
+        '404':
+          description: Produto não encontrado
+        '422':
+          description: Arquivo inválido ou ausente
+
+  /api/search/products:
+    get:
+      summary: Buscar produtos (ElasticSearch)
+      description: "Busca full-text e filtros. Resposta pode vir do cache (Redis) para page <= 50."
+      tags: [Busca]
+      parameters:
+        - name: q
+          in: query
+          description: Texto para buscar em name e description
+          schema: { type: string }
+        - name: category
+          in: query
+          schema: { type: string }
+        - name: min_price
+          in: query
+          schema: { type: number }
+        - name: max_price
+          in: query
+          schema: { type: number }
+        - name: status
+          in: query
+          schema: { type: string, enum: [active, inactive] }
+        - name: sort
+          in: query
+          schema: { type: string, enum: [price, created_at], default: created_at }
+        - name: order
+          in: query
+          schema: { type: string, enum: [asc, desc], default: desc }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: per_page
+          in: query
+          schema: { type: integer, default: 15, minimum: 1, maximum: 100 }
+      responses:
+        '200':
+          description: Resultados da busca
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Product' }
+                  meta:
+                    type: object
+                    properties:
+                      total: { type: integer }
+                      per_page: { type: integer }
+                      current_page: { type: integer }
+                      last_page: { type: integer }
+
+components:
+  schemas:
+    Product:
+      type: object
+      properties:
+        id: { type: integer, example: 1 }
+        sku: { type: string, example: SKU-001 }
+        name: { type: string, example: Notebook Pro }
+        description: { type: string, nullable: true }
+        price: { type: string, example: 3999.90 }
+        category: { type: string, nullable: true }
+        status: { type: string, enum: [active, inactive] }
+        image_url: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }

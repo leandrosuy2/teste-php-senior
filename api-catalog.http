@@ -2,6 +2,17 @@
 @baseUrl = http://localhost:8080/api
 # @baseUrl = http://localhost:8000/api
 
+### ========== DOCUMENTAÇÃO ==========
+
+### Swagger UI (abrir no navegador)
+# GET http://localhost:8080/api/documentation
+
+### ========== HEALTH ==========
+
+### Health check (MySQL, Redis, ElasticSearch)
+GET {{baseUrl}}/health
+Accept: application/json
+
 ### ========== PRODUTOS ==========
 
 ### Listar produtos (paginado + filtros)

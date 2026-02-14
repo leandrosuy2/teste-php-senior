@@ -36,7 +36,7 @@ class StorageService
 
     private function getUrl(string $path): string
     {
-        if (config('filesystems.default') === 's3' && config('aws.bucket')) {
+        if (config('filesystems.default') === 's3' && config('filesystems.disks.s3.bucket')) {
             return $this->disk->url($path);
         }
 

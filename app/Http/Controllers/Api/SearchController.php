@@ -35,9 +35,13 @@ class SearchController extends Controller
         $cacheKey = 'search:products:'.md5(serialize($params));
         $ttl = min(120, max(60, (int) config('cache.ttl_seconds', 90)));
 
-        $result = $useCache
-            ? Cache::remember($cacheKey, $ttl, fn () => $this->elasticsearch->search($params))
-            : $this->elasticsearch->search($params);
+        if (! $useCache) {
+            $result = $this->elasticsearch->search($params);
+        } elseif (config('cache.default') === 'redis') {
+            $result = Cache::tags(['search:products'])->remember($cacheKey, $ttl, fn () => $this->elasticsearch->search($params));
+        } else {
+            $result = Cache::remember($cacheKey, $ttl, fn () => $this->elasticsearch->search($params));
+        }
 
         return response()->json([
             'data' => $result['data'],

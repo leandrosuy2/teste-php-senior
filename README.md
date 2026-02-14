@@ -61,23 +61,23 @@ Isso cria o `.env` com as configs certas para Docker (MySQL, Redis, Elasticsearc
 
 ---
 
-### Passo 4: Gerar a chave da aplicação
+### Passo 4: Instalar as dependências do PHP (Composer)
+
+```bash
+docker compose exec app composer install
+```
+
+Isso instala o Laravel e todas as libs (Elasticsearch, etc.). **Obrigatório antes de rodar qualquer comando `artisan`.**
+
+---
+
+### Passo 5: Gerar a chave da aplicação
 
 ```bash
 docker compose exec app php artisan key:generate
 ```
 
 Sem isso a API não inicia direito.
-
----
-
-### Passo 5: Instalar as dependências do PHP (Composer)
-
-```bash
-docker compose exec app composer install
-```
-
-Isso instala o Laravel e todas as libs (Elasticsearch, etc.).
 
 ---
 
@@ -101,7 +101,17 @@ Isso insere alguns produtos de exemplo. Pode pular se quiser começar com o banc
 
 ---
 
-### Passo 8: Acessar a API
+### Passo 8: (Opcional) Link do storage para imagens
+
+Se for usar o upload de imagem (`POST /api/products/{id}/image`), crie o link simbólico para servir arquivos:
+
+```bash
+docker compose exec app php artisan storage:link
+```
+
+---
+
+### Passo 9: Acessar a API
 
 - **URL base:** `http://localhost:8080`
 - **Exemplo:** listar produtos → `http://localhost:8080/api/products`
@@ -112,6 +122,10 @@ No navegador ou no Postman/Insomnia:
 
 Pronto. A API está no ar.
 
+**Documentação interativa (Swagger/OpenAPI):** [http://localhost:8080/api/documentation](http://localhost:8080/api/documentation) — endpoints, parâmetros, schemas e “Try it out”.
+
+**Desenvolvimento:** alterações em código PHP são aplicadas na hora (sem reiniciar). O worker da fila reinicia a cada 1 minuto para pegar mudanças em jobs/observers.
+
 ---
 
 ## Resumo dos comandos (copiar e colar)
@@ -120,13 +134,26 @@ Se você já está na pasta do projeto e quer fazer tudo de uma vez (depois do `
 
 ```bash
 docker compose exec app cp .env.example .env
-docker compose exec app php artisan key:generate
 docker compose exec app composer install
+docker compose exec app php artisan key:generate
 docker compose exec app php artisan migrate
 docker compose exec app php artisan db:seed
+docker compose exec app php artisan storage:link
 ```
 
-Depois acesse: **http://localhost:8080/api/products**
+Depois acesse: **http://localhost:8080/api/products** (ou **http://localhost:8080/api/health** para verificar os serviços).  
+**Documentação Swagger:** **http://localhost:8080/api/documentation**
+
+---
+
+## Documentação da API (Swagger / OpenAPI)
+
+A API possui documentação OpenAPI 3 em **Swagger UI**, com todos os endpoints, parâmetros, body de exemplo e “Try it out”:
+
+- **URL (Docker):** [http://localhost:8080/api/documentation](http://localhost:8080/api/documentation)
+- **URL (artisan serve):** [http://localhost:8000/api/documentation](http://localhost:8000/api/documentation)
+
+A spec está em `public/docs/openapi.yaml` e pode ser importada em Postman/Insomnia se desejar.
 
 ---
 
@@ -248,6 +275,8 @@ curl "http://localhost:8080/api/search/products?q=notebook"
 | DELETE | /api/products/{id} | Remove produto (soft delete) |
 | POST | /api/products/{id}/image | Upload de imagem (form-data, campo `image`) |
 | GET | /api/search/products | Busca (parâmetros: q, category, min_price, max_price, status, sort, order, page, per_page) |
+| GET | /api/health | Health check (MySQL, Redis, ElasticSearch) |
+| GET | /api/documentation | Documentação interativa da API (Swagger UI) |
 
 Base URL: **http://localhost:8080** (ou 8000 se rodou com `php artisan serve`).
 
@@ -259,6 +288,25 @@ Base URL: **http://localhost:8080** (ou 8000 se rodou com `php artisan serve`).
 
 - Certifique-se de que rodou **todos** os passos (principalmente `composer install`, `migrate`, `key:generate`).
 - Com Docker: confira se os containers estão up: `docker compose ps`. Se MySQL ou Elasticsearch estiverem reiniciando, espere 1–2 minutos e tente de novo.
+
+### "Permission denied" em storage/logs/laravel.log
+
+- O entrypoint do container já ajusta permissões ao subir. Reconstrua e suba de novo:
+  ```bash
+  docker compose down
+  docker compose up -d --build
+  ```
+- Se ainda falhar, rode manualmente dentro do container:
+  ```bash
+  docker compose exec app chmod -R 775 storage bootstrap/cache
+  ```
+
+### "Table 'catalog.products' doesn't exist"
+
+- Rode as migrations:
+  ```bash
+  docker compose exec app php artisan migrate
+  ```
 
 ### Migrations falham (MySQL)
 
@@ -293,5 +341,37 @@ Aí a API fica em **http://localhost:9080**.
 - **Busca:** ElasticSearch 8 (índice `products`; sincronizado por Observer + Job na fila Redis).
 - **Cache:** Redis (GET produto por ID e GET busca; TTL 60–120s; invalidação ao alterar/excluir produto).
 - **Docker:** app (PHP-FPM), nginx (8080), mysql, redis, elasticsearch, queue (worker).
+
+---
+
+## Decisões técnicas
+
+- **ID do produto:** autoincremento (simplicidade e compatibilidade com ElasticSearch/Redis).
+- **Soft delete:** uso de `SoftDeletes` no model; exclusões não removem o registro fisicamente.
+- **Sincronização ElasticSearch:** Observer + Job na fila Redis (assíncrona e resiliente).
+- **Cache:** Redis com TTL configurável (60–120s); cache do GET por ID e da busca por parâmetros; sem cache para `page > 50` na busca; invalidação do cache de busca (Redis tags) ao alterar/excluir produto.
+- **Testes:** SQLite em memória no PHPUnit para velocidade e isolamento; runtime em produção com MySQL.
+- **Storage:** disco local por padrão; S3 quando `FILESYSTEM_DISK=s3` e credenciais AWS configuradas.
+- **API:** Controllers → Services → Repositories; DTO (`ProductData`); Form Requests para validação; respostas JSON padronizadas.
+
+---
+
+## Limitações conhecidas
+
+- **ElasticSearch:** em testes o serviço é mockado; testes de integração reais com ES exigiriam container no CI.
+- **Upload de imagem:** em ambiente local usa `storage/app/public`; é necessário rodar `php artisan storage:link` (veja Passo 8 ou Resumo dos comandos) para as URLs das imagens funcionarem.
+
+---
+
+## Próximos passos
+
+Melhorias opcionais para evoluir o projeto após o escopo atual:
+
+- **Testes:** testes de integração com ElasticSearch real no CI (container de serviço), além dos mocks atuais.
+- **Segurança:** rate limiting mais fino por rota e autenticação (API key ou Laravel Sanctum) para produção.
+- **Observabilidade:** métricas (ex.: Prometheus); o endpoint `/api/health` já verifica MySQL, Redis e ElasticSearch.
+- **Resiliência:** retry com backoff no job de sync com ElasticSearch e dead-letter para jobs que falharem repetidamente.
+
+---
 
 Se seguir o “Rodar TUDO com Docker” e o “Resumo dos comandos”, você consegue rodar tudo do zero. Qualquer passo que falhar, use a seção “Se der erro” ou confira se nenhum comando foi pulado.
