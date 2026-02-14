@@ -1,0 +1,67 @@
+### Variáveis (ajuste baseUrl conforme seu ambiente)
+@baseUrl = http://localhost:8080/api
+# @baseUrl = http://localhost:8000/api
+
+### ========== PRODUTOS ==========
+
+### Listar produtos (paginado + filtros)
+GET {{baseUrl}}/products?per_page=15&page=1
+Accept: application/json
+
+### Listar com filtros
+GET {{baseUrl}}/products?category=Eletrônicos&status=active&min_price=100&max_price=5000
+Accept: application/json
+
+### Criar produto
+POST {{baseUrl}}/products
+Content-Type: application/json
+Accept: application/json
+
+{
+  "sku": "SKU-NEW-001",
+  "name": "Produto Novo",
+  "description": "Descrição do produto",
+  "price": 199.90,
+  "category": "Eletrônicos",
+  "status": "active"
+}
+
+### Buscar produto por ID
+GET {{baseUrl}}/products/1
+Accept: application/json
+
+### Atualizar produto
+PUT {{baseUrl}}/products/1
+Content-Type: application/json
+Accept: application/json
+
+{
+  "name": "Nome Atualizado",
+  "price": 249.90
+}
+
+### Excluir produto (soft delete)
+DELETE {{baseUrl}}/products/1
+Accept: application/json
+
+### Upload de imagem do produto
+POST {{baseUrl}}/products/1/image
+Content-Type: multipart/form-data; boundary=----WebKitFormBoundary
+Accept: application/json
+
+------WebKitFormBoundary
+Content-Disposition: form-data; name="image"; filename="produto.jpg"
+Content-Type: image/jpeg
+
+< ./path/to/your/image.jpg
+------WebKitFormBoundary--
+
+### ========== BUSCA (ElasticSearch) ==========
+
+### Buscar produtos (texto + filtros)
+GET {{baseUrl}}/search/products?q=notebook&category=Eletrônicos&min_price=100&max_price=5000&status=active&sort=price&order=asc&page=1&per_page=15
+Accept: application/json
+
+### Busca simples
+GET {{baseUrl}}/search/products?q=mouse
+Accept: application/json
